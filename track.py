@@ -6,9 +6,20 @@ from config import (
 )
 
 
+BOUNDARY_ON_TRACK = "on_track"
+BOUNDARY_WARNING = "warning"
+BOUNDARY_DANGER = "danger"
+BOUNDARY_OUT_OF_BOUNDS = "out_of_bounds"
+
+
 class Track:
     def __init__(self):
         self.road_width = 60
+        
+        self.warning_distance = self.road_width
+        self.danger_distance = self.road_width * 2
+        self.max_allowed_distance = self.road_width * 4
+        
         self.track_points = [
             (200, 100),
             (600, 100),
@@ -67,23 +78,104 @@ class Track:
         return checkpoints
         
     def get_track_bounds(self):
-        min_x = min(p[0] for p in self.track_points) - self.road_width
-        max_x = max(p[0] for p in self.track_points) + self.road_width
-        min_y = min(p[1] for p in self.track_points) - self.road_width
-        max_y = max(p[1] for p in self.track_points) + self.road_width
+        min_x = min(p[0] for p in self.track_points) - self.max_allowed_distance
+        max_x = max(p[0] for p in self.track_points) + self.max_allowed_distance
+        min_y = min(p[1] for p in self.track_points) - self.max_allowed_distance
+        max_y = max(p[1] for p in self.track_points) + self.max_allowed_distance
         return min_x, max_x, min_y, max_y
         
-    def is_on_track(self, x, y):
+    def get_distance_to_track(self, x, y):
         min_dist = float('inf')
+        closest_segment = -1
+        closest_t = 0
         
         for i in range(len(self.track_points) - 1):
             x1, y1 = self.track_points[i]
             x2, y2 = self.track_points[i + 1]
             
-            dist = self._point_to_segment_distance(x, y, x1, y1, x2, y2)
-            min_dist = min(min_dist, dist)
+            dx = x2 - x1
+            dy = y2 - y1
+            length_sq = dx * dx + dy * dy
             
-        return min_dist <= self.road_width / 2
+            if length_sq == 0:
+                dist = math.sqrt((x - x1) ** 2 + (y - y1) ** 2)
+                t = 0
+            else:
+                t = max(0, min(1, ((x - x1) * dx + (y - y1) * dy) / length_sq))
+                closest_x = x1 + t * dx
+                closest_y = y1 + t * dy
+                dist = math.sqrt((x - closest_x) ** 2 + (y - closest_y) ** 2)
+                
+            if dist < min_dist:
+                min_dist = dist
+                closest_segment = i
+                closest_t = t
+                
+        return min_dist, closest_segment, closest_t
+        
+    def get_closest_track_point(self, x, y):
+        min_dist = float('inf')
+        closest_x = x
+        closest_y = y
+        dir_x = 1
+        dir_y = 0
+        
+        for i in range(len(self.track_points) - 1):
+            x1, y1 = self.track_points[i]
+            x2, y2 = self.track_points[i + 1]
+            
+            dx = x2 - x1
+            dy = y2 - y1
+            length_sq = dx * dx + dy * dy
+            
+            if length_sq == 0:
+                dist = math.sqrt((x - x1) ** 2 + (y - y1) ** 2)
+                t = 0
+            else:
+                t = max(0, min(1, ((x - x1) * dx + (y - y1) * dy) / length_sq))
+                point_x = x1 + t * dx
+                point_y = y1 + t * dy
+                dist = math.sqrt((x - point_x) ** 2 + (y - point_y) ** 2)
+                
+            if dist < min_dist:
+                min_dist = dist
+                closest_x = x1 + t * dx
+                closest_y = y1 + t * dy
+                
+                seg_length = math.sqrt(length_sq)
+                if seg_length > 0:
+                    dir_x = dx / seg_length
+                    dir_y = dy / seg_length
+                    
+        road_half_width = self.road_width / 2 - 5
+        to_point_x = closest_x - x
+        to_point_y = closest_y - y
+        dist_to_point = math.sqrt(to_point_x * to_point_x + to_point_y * to_point_y)
+        
+        if dist_to_point > 0:
+            ratio = (dist_to_point - road_half_width) / dist_to_point
+            if ratio > 0:
+                closest_x = x + to_point_x * ratio
+                closest_y = y + to_point_y * ratio
+                
+        return closest_x, closest_y, dir_x, dir_y
+        
+    def get_boundary_status(self, x, y):
+        dist, _, _ = self.get_distance_to_track(x, y)
+        road_half_width = self.road_width / 2
+        
+        if dist <= road_half_width:
+            return BOUNDARY_ON_TRACK, dist
+        elif dist <= self.warning_distance:
+            return BOUNDARY_WARNING, dist
+        elif dist <= self.danger_distance:
+            return BOUNDARY_DANGER, dist
+        else:
+            return BOUNDARY_OUT_OF_BOUNDS, dist
+        
+    def is_on_track(self, x, y):
+        dist, _, _ = self.get_distance_to_track(x, y)
+        return dist <= self.road_width / 2
         
     def _point_to_segment_distance(self, px, py, x1, y1, x2, y2):
         dx = x2 - x1
@@ -162,6 +254,16 @@ class Track:
             x1, y1 = self.track_points[i]
             x2, y2 = self.track_points[i + 1]
             
+            pygame.draw.line(screen, (30, 80, 30),
+                            (x1 - camera_x, y1 - camera_y),
+                            (x2 - camera_x, y2 - camera_y),
+                            int(self.danger_distance * 2))
+                            
+            pygame.draw.line(screen, (80, 140, 80),
+                            (x1 - camera_x, y1 - camera_y),
+                            (x2 - camera_x, y2 - camera_y),
+                            int(self.warning_distance * 2))
+                            
             pygame.draw.line(screen, TRACK_COLOR,
                             (x1 - camera_x, y1 - camera_y),
                             (x2 - camera_x, y2 - camera_y),

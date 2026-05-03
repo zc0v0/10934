@@ -1,12 +1,16 @@
 import pygame
 import sys
 import traceback
+import math
 from config import (
     SCREEN_WIDTH, SCREEN_HEIGHT, FPS, TITLE,
     WHITE, BLACK, RED, GREEN, YELLOW, ORANGE, LIGHT_GRAY
 )
 from car import Car
-from track import Track
+from track import (
+    Track, BOUNDARY_ON_TRACK, BOUNDARY_WARNING,
+    BOUNDARY_DANGER, BOUNDARY_OUT_OF_BOUNDS
+)
 from game_manager import GameManager
 from leaderboard import Leaderboard
 from font_manager import font_manager
@@ -40,6 +44,9 @@ class Game:
         self.state = 'menu'
         self._last_countdown_status = None
         
+        self.boundary_status = BOUNDARY_ON_TRACK
+        self.boundary_distance = 0.0
+        
     def reset_game(self):
         try:
             self.track = Track()
@@ -58,6 +65,9 @@ class Game:
         
         self.player_name = "Player"
         self.name_input_active = False
+        
+        self.boundary_status = BOUNDARY_ON_TRACK
+        self.boundary_distance = 0.0
         
     def _render_text(self, text, size, color):
         return font_manager.render(text, size, color)
@@ -151,6 +161,40 @@ class Game:
         self.state = 'countdown'
         self._last_countdown_status = None
         
+    def _handle_boundary(self):
+        prev_status = self.boundary_status
+        self.boundary_status, self.boundary_distance = self.track.get_boundary_status(
+            self.car.x, self.car.y
+        )
+        
+        if self.boundary_status == BOUNDARY_ON_TRACK:
+            pass
+            
+        elif self.boundary_status == BOUNDARY_WARNING:
+            if abs(self.car.speed) > 1:
+                self.car.speed *= 0.985
+                
+        elif self.boundary_status == BOUNDARY_DANGER:
+            if abs(self.car.speed) > 0.5:
+                self.car.speed *= 0.96
+                
+        elif self.boundary_status == BOUNDARY_OUT_OF_BOUNDS:
+            closest_x, closest_y, dir_x, dir_y = self.track.get_closest_track_point(
+                self.car.x, self.car.y
+            )
+            
+            self.car.x = closest_x
+            self.car.y = closest_y
+            
+            angle_to_track = math.degrees(math.atan2(dir_y, dir_x))
+            self.car.angle = angle_to_track
+            
+            self.car.speed = max(self.car.speed * 0.3, 1.0)
+            self.car.velocity_x = dir_x * self.car.speed
+            self.car.velocity_y = dir_y * self.car.speed
+            
+            self.boundary_status = BOUNDARY_ON_TRACK
+            
     def update(self):
         if not self.running:
             return
@@ -191,11 +235,9 @@ class Game:
                         self.car.velocity_y = prev_vel_y * 0.5
                         self.car.speed = -prev_speed * 0.3
                         self.car.angle = prev_angle
+                    else:
+                        self._handle_boundary()
                         
-                    elif not self.track.is_on_track(self.car.x, self.car.y):
-                        if abs(self.car.speed) > 1:
-                            self.car.speed *= 0.96
-                            
                     try:
                         checkpoint_status = self.track.check_checkpoint(
                             self.car.x, self.car.y, self.car.angle
@@ -216,6 +258,7 @@ class Game:
                             self.state = 'gameover'
                             self.player_name = "Player"
                             self.name_input_active = False
+                            self.boundary_status = BOUNDARY_ON_TRACK
                             
                     self.camera_x = self.car.x - SCREEN_WIDTH // 2
                     self.camera_y = self.car.y - SCREEN_HEIGHT // 2
@@ -235,6 +278,7 @@ class Game:
                 self.draw_countdown()
             elif self.state == 'playing' or self.state == 'paused':
                 self.draw_playing()
+                self._draw_boundary_warning()
                 if self.state == 'paused':
                     self.draw_pause_overlay()
             elif self.state == 'gameover':
@@ -247,6 +291,31 @@ class Game:
             print(f"绘制错误: {e}")
             traceback.print_exc()
             
+    def _draw_boundary_warning(self):
+        ticks = pygame.time.get_ticks()
+        
+        if self.boundary_status == BOUNDARY_WARNING:
+            warning_text = self._render_text("⚠ 已离开赛道！", FONT_MEDIUM, YELLOW)
+            text_rect = warning_text.get_rect(center=(SCREEN_WIDTH // 2, 60))
+            self.screen.blit(warning_text, text_rect)
+            
+            if ticks % 1000 < 500:
+                border = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+                pygame.draw.rect(border, (255, 200, 0, 30), 
+                                (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT), 8)
+                self.screen.blit(border, (0, 0))
+                
+        elif self.boundary_status == BOUNDARY_DANGER:
+            danger_text = self._render_text("⚠⚠ 危险！即将返回赛道！", FONT_MEDIUM, (255, 100, 100))
+            text_rect = danger_text.get_rect(center=(SCREEN_WIDTH // 2, 60))
+            self.screen.blit(danger_text, text_rect)
+            
+            if ticks % 600 < 300:
+                border = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+                pygame.draw.rect(border, (255, 0, 0, 60), 
+                                (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT), 12)
+                self.screen.blit(border, (0, 0))
+                
     def draw_menu(self):
         title_text = self._render_text(TITLE, FONT_LARGE, YELLOW)
         title_rect = title_text.get_rect(center=(SCREEN_WIDTH // 2, 150))
